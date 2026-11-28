@@ -421,7 +421,9 @@ addEventListener('resize', () => view === 'stats' && renderChart(false));
 
 function renderImpact() {
   const all = sorted(), MIN = 3, rows = [];
-  for (const g of GROUPS) for (const [slug, label] of Object.entries(TAGS[g])) {
+  // specifics describe how the night went (a symptom) and concerns are only asked after a rough
+  // night, so both would always read as negative: neither is counted as an influence
+  for (const g of GROUPS) if (g !== 'specifics' && g !== 'concerns') for (const [slug, label] of Object.entries(TAGS[g])) {
     const yes = all.filter(e => e[g].includes(slug)), no = all.filter(e => !e[g].includes(slug));
     if (yes.length < MIN || no.length < MIN) continue;
     rows.push({ label, group: g, slug, n: yes.length, delta: avg(yes, 'quality') - avg(no, 'quality') });
@@ -432,7 +434,7 @@ function renderImpact() {
   }
   rows.sort((a, b) => b.delta - a.delta);
   const max = Math.max(10, ...rows.map(r => Math.abs(r.delta)));
-  const names = { clothing: '', day: 'day', evening: 'evening', specifics: '', concerns: 'concern' };
+  const names = { clothing: '', day: 'day', evening: 'evening' };
   $('#impact').innerHTML = rows.map((r, i) => {
     const w = Math.abs(r.delta) / max * 50, pos = r.delta >= 0, v = Math.round(r.delta);
     return `<div class="imp">
