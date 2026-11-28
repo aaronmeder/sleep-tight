@@ -133,7 +133,7 @@ header('Cache-Control: no-store');
   </section>
 
   <section class="card">
-    <h2>What helps, what hurts</h2>
+    <h2>Influences</h2>
     <p class="muted small">Average quality on nights with a tag vs. nights without it, in points.</p>
     <div id="impact"></div>
   </section>
