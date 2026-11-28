@@ -4,6 +4,7 @@
   --text: #e7e0e9; --muted: #9d93a7; --accent: #a998de; --accent2: #cf93b0; --accent-ink: #1a1326;
   --accent-grad: linear-gradient(135deg, #9c93e0, #cf93b0);
   --card-grad: linear-gradient(160deg, #231d2d, #1a1621);
+  --tonal: #4a3c69; --on-tonal: #e8dcff; --outline: #51465e;
   --good: #7fb8a4; --bad: #d98b70;
   --radius: 24px; --chip-radius: 999px; --card-border: 0px;
   --font: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -50,7 +51,7 @@ h2 {
 /* ---------- date bar ---------- */
 .datebar { padding-top: 14px; }
 .datebar { display: flex; align-items: center; justify-content: space-between; min-height: 64px; padding: 6px 0 10px; }
-.icon { width: 48px; height: 48px; font-size: 1.8rem; line-height: 1; color: var(--muted); border-radius: var(--chip-radius); }
+.icon { width: 48px; height: 48px; font-size: 1.8rem; line-height: 1; color: var(--muted); border-radius: 24px; }
 .icon:active { background: var(--surface2); }
 .icon:disabled { opacity: .25; }
 
@@ -84,7 +85,7 @@ h2 {
 .slide { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
 .step {
   flex: none; width: 44px; height: 44px; font-size: 1.4rem; line-height: 1;
-  background: var(--surface2); border: var(--card-border) solid var(--line); border-radius: var(--chip-radius);
+  background: var(--surface2); border: var(--card-border) solid var(--line); border-radius: 22px;
 }
 .step:active { background: var(--line); }
 .counter { display: flex; align-items: center; gap: 14px; }
@@ -112,23 +113,57 @@ input[type=range]::-moz-range-thumb {
 .card h2 + .chips { margin-top: 10px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips + h2 { margin-top: 18px; }
+/* Filter chips (M3) for the multi-select tag groups: 8dp corners, outlined until selected, then a tonal fill.
+   Not strictly M3: the icon stays when selected (no checkmark) and spins once. 40px tall instead of the spec's 32dp; with the 8px gap that
+   makes a 48px touch target. Chips keep their shape and size: colour runs on the calm effects curve, only the
+   icon springs. */
 .chip {
-  min-height: 44px; padding: 8px 16px; border-radius: var(--chip-radius);
-  background: var(--surface2); border: 1px solid transparent; color: var(--text);
+  position: relative; display: inline-flex; align-items: center; gap: 8px;
+  height: 40px; padding: 0 16px 0 10px; border-radius: 8px;
+  border: 1px solid var(--outline); color: var(--text); font-size: .9rem; font-weight: 500;
+  transition: background-color var(--t-fx) var(--fx), border-color var(--t-fx) var(--fx), color var(--t-fx) var(--fx);
 }
-.chip.on { background: var(--accent-grad); color: var(--accent-ink); font-weight: 600; }
+.chip.on { background: var(--tonal); border-color: transparent; color: var(--on-tonal); }
+/* state layer: 8% on hover, 12% while pressed */
+.chip::before {
+  content: ''; position: absolute; inset: -1px; border-radius: inherit; background: currentColor;
+  opacity: 0; transition: opacity var(--t-fx) var(--fx); pointer-events: none;
+}
+@media (hover: hover) { .chip:hover::before { opacity: .08; } }
+.chip:active::before { opacity: .12; transition-duration: .05s; }
+.chip .ic { width: 18px; height: 18px; transition: color var(--t-fx) var(--fx); }
+.chip.on .ic { color: inherit; }
+/* every toggle flips the icon once around its vertical axis; the spring carries it a little past flat before
+   it settles. Deselecting turns the other way and takes a little longer. */
+.chip .ic.spin { animation: spin var(--t-slow) var(--spring); }
+.chip .ic.unspin { animation: unspin .9s var(--spring); }
+@keyframes spin {
+  from { transform: perspective(60px) rotateY(-360deg); }
+  to { transform: perspective(60px) rotateY(0deg); }
+}
+@keyframes unspin {
+  from { transform: perspective(60px) rotateY(360deg); }
+  to { transform: perspective(60px) rotateY(0deg); }
+}
 
 /* Connected button group (M3 Expressive, medium): 2dp gap, round outer ends, 8dp inner corners;
    the selected button turns fully round and its neighbour stays put. */
 .chips.connected { flex-wrap: nowrap; gap: 2px; }
-.chips.connected .chip { flex: 1; justify-content: center; height: 56px; padding: 0 12px; font-weight: 500; border-radius: 8px; }
+.chips.connected .chip {
+  flex: 1; justify-content: center; height: 56px; padding: 0 12px; font-size: 1rem; border: 0; border-radius: 8px;
+  background: var(--surface2);
+  transition: border-radius var(--t-fast) var(--spring-fast), background-color var(--t-fx) var(--fx), color var(--t-fx) var(--fx), box-shadow .25s;
+}
+.chips.connected .chip::before { content: none; }
 .chips.connected .chip:first-child { border-radius: 28px 8px 8px 28px; }
 .chips.connected .chip:last-child { border-radius: 8px 28px 28px 8px; }
-.chips.connected .chip:active { transform: none; border-radius: 4px; }
+.chips.connected .chip:active { border-radius: 4px; }
 .chips.connected .chip:first-child:active { border-radius: 28px 4px 4px 28px; }
 .chips.connected .chip:last-child:active { border-radius: 4px 28px 28px 4px; }
 .chips.connected .chip.on, .chips.connected .chip.on:active { border-radius: 28px; font-weight: 600; }
-.chips.connected .chip .ic { width: 24px; height: 24px; }
+.chips.connected .chip.on { background: var(--accent-grad); color: var(--accent-ink); box-shadow: 0 4px 16px -6px rgba(207, 147, 176, .55); }
+.chips.connected .chip .ic { width: 24px; height: 24px; transition: color var(--t-fx) var(--fx), transform var(--t-fast) var(--spring-fast); }
+.chips.connected .chip.on .ic { color: inherit; transform: rotate(-8deg) scale(1.1); }
 
 textarea, input[type=password], input[type=text] {
   display: block; width: 100%; margin-top: 10px; padding: 14px 16px;
@@ -165,7 +200,7 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 
 /* ---------- buttons ---------- */
 .primary {
-  display: block; width: 100%; min-height: 52px; border-radius: var(--chip-radius);
+  display: block; width: 100%; min-height: 52px; border-radius: 26px;
   background: var(--accent-grad); color: var(--accent-ink); font-weight: 700; font-size: 1.05rem;
 }
 .primary:disabled { background: var(--surface2); color: var(--muted); }
@@ -303,21 +338,19 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 
 /* ---------- icons ---------- */
 .ic { width: 1.25em; height: 1.25em; flex: none; fill: currentColor; }
-.chip { display: inline-flex; align-items: center; gap: 8px; padding-left: 13px; }
-.chip .ic { color: var(--accent2); transition: color var(--t-fx) var(--fx), transform var(--t-fast) var(--spring-fast); }
-.chip.on .ic { color: inherit; transform: rotate(-8deg) scale(1.1); }
+.chip .ic { color: var(--accent2); }
 .imp-l { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .imp-l .ic { color: var(--muted); }
 #qualityWord { font-weight: 400; }
 
 /* ---------- motion (Material 3 Expressive) ---------- */
-/* Pressing morphs the shape as well as the size; releasing springs back with a little overshoot. */
-.chip, .step, .primary, .item, .icon, .seg button {
+/* Pressing morphs the shape as well as the size; releasing springs back with a little overshoot.
+   Anything whose radius animates needs its real pill radius (half its height), not --chip-radius: from 999px
+   the visible change is squeezed into the last instant and the spring's overshoot flashes square corners. */
+.step, .primary, .item, .icon, .seg button {
   transition: transform var(--t-fast) var(--spring-fast), border-radius var(--t-fast) var(--spring-fast),
     background-color var(--t-fx) var(--fx), color var(--t-fx) var(--fx), box-shadow .25s;
 }
-.chip:active { transform: scale(.94); border-radius: 12px; }
-.chip.on { border-radius: 16px; box-shadow: 0 4px 16px -6px rgba(207, 147, 176, .55); }
 .item:active { transform: scale(.97); border-radius: 26px; }
 .primary:not(:disabled):active { transform: scale(.96); border-radius: 18px; }
 .step:active, .icon:active { transform: scale(.88); border-radius: 14px; }

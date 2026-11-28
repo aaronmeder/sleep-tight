@@ -185,7 +185,11 @@ document.addEventListener('click', e => {
       c.classList.toggle('on', sel);
       c.setAttribute('aria-pressed', sel);
     });
-    if (on && !single) play(chip, 'pop'); // connected groups only morph their shape
+    if (!single) { // the connected group morphs its shape instead
+      const ic = chip.querySelector('.ic');
+      ic.classList.remove('spin', 'unspin');
+      play(ic, on ? 'spin' : 'unspin');
+    }
     tick();
     return touch();
   }
