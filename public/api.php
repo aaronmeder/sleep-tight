@@ -87,6 +87,13 @@ try {
             db()->prepare('UPDATE entries SET deleted = 1, updated_at = ? WHERE date = ?')->execute([time(), $b['date']]);
             out(['ok' => true]);
 
+        case 'activities':
+            $b = body();
+            require_auth();
+            $list = clean_activities(is_array($b['activities'] ?? null) ? $b['activities'] : []);
+            save_activities($list);
+            out(['activities' => $list]);
+
         case 'token':
             require_auth();
             out(['token' => sync_token()]);
@@ -96,9 +103,12 @@ try {
             header('Content-Type: text/csv; charset=utf-8');
             header('Content-Disposition: attachment; filename="sleep-tight.csv"');
             $f = fopen('php://output', 'w');
-            $cols = ['date', 'hours', 'breaks', 'quality', 'clothing', 'day', 'evening', 'specifics', 'concerns', 'note'];
+            $cols = ['date', 'hours', 'breaks', 'quality', 'clothing', 'day', 'evening', 'specifics', 'concerns', 'activities', 'note'];
             fputcsv($f, $cols, escape: '');
             foreach (list_entries() as $e) {
+                // activities read "sex:day+evening|sports:day"
+                $acts = (array) $e['activities'];
+                $e['activities'] = array_map(fn($id) => $id . ':' . implode('+', $acts[$id]), array_keys($acts));
                 fputcsv($f, array_map(fn($c) => is_array($e[$c]) ? implode('|', $e[$c]) : $e[$c], $cols), escape: '');
             }
             exit;
@@ -106,11 +116,14 @@ try {
         // --- token-authenticated endpoints used by bin/sync and bin/migrate --remote ---
         case 'sync_export':
             require_sync_token();
-            out(['entries' => raw_entries()]);
+            out(['entries' => raw_entries(), 'activities' => activities(), 'activities_at' => (int) setting('activities_at')]);
 
         case 'sync_import':
             $b = body();
             require_sync_token();
+            // the activity list travels along; like the nights, the more recently edited one wins
+            $at = (int) ($b['activities_at'] ?? 0);
+            if (is_array($b['activities'] ?? null) && $at > (int) setting('activities_at')) save_activities(clean_activities($b['activities']), $at);
             out(['written' => upsert_rows(is_array($b['entries'] ?? null) ? $b['entries'] : [])]);
 
         case 'migrate':

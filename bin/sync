@@ -40,18 +40,33 @@ function describe(array $rows): string
     return count($dates) <= 6 ? implode(', ', $dates) : implode(', ', array_slice($dates, 0, 5)) . ', … ' . end($dates);
 }
 
-function pull(array $rows): void
+/** @param array|null $acts the remote's activity list (with its edit time) when it is newer than the local one */
+function pull(array $rows, ?array $acts): void
 {
-    if (!$rows) { echo "Nothing to pull.\n"; return; }
+    if (!$rows && !$acts) { echo "Nothing to pull.\n"; return; }
     echo c('  backup → ' . backup_local(), '2') . "\n";
-    echo c('  pulled ' . upsert_rows($rows) . ' night(s) into local', '32') . "\n";
+    if ($rows) echo c('  pulled ' . upsert_rows($rows) . ' night(s) into local', '32') . "\n";
+    if ($acts) {
+        save_activities(clean_activities($acts['activities']), $acts['activities_at']);
+        echo c('  pulled the activity list into local', '32') . "\n";
+    }
 }
 
-function push(array $cfg, array $rows): void
+/** @param array|null $acts the local activity list (with its edit time) when it is newer than the remote one */
+function push(array $cfg, array $rows, ?array $acts): void
 {
-    if (!$rows) { echo "Nothing to push.\n"; return; }
-    $r = remote_call($cfg, 'sync_import', ['entries' => $rows]);
-    echo c("  pushed {$r['written']} night(s) to remote", '32') . "\n";
+    if (!$rows && !$acts) { echo "Nothing to push.\n"; return; }
+    $r = remote_call($cfg, 'sync_import', ['entries' => $rows] + ($acts ?? []));
+    if ($rows) echo c("  pushed {$r['written']} night(s) to remote", '32') . "\n";
+    if ($acts) echo c('  pushed the activity list to remote', '32') . "\n";
+}
+
+function changes(array $rows, ?array $acts): string
+{
+    if (!$rows && !$acts) return c('up to date', '2');
+    $parts = $rows ? [count($rows) . ' change(s): ' . describe($rows)] : [];
+    if ($acts) $parts[] = 'activity list';
+    return c(implode(' + ', $parts), '33');
 }
 
 $cfg = remote_config();
@@ -60,7 +75,8 @@ db();
 while (true) {
     try {
         $local = index(raw_entries());
-        $remote = index(remote_call($cfg, 'sync_export')['entries']);
+        $export = remote_call($cfg, 'sync_export');
+        $remote = index($export['entries']);
     } catch (Throwable $e) {
         echo c($e->getMessage(), '31') . "\n";
         if (strtolower(ask('Change remote URL/token? (y/n)', 'y')) !== 'y') exit(1);
@@ -69,13 +85,18 @@ while (true) {
     }
     $toPull = newer($remote, $local);
     $toPush = newer($local, $remote);
+    // a remote that has not run migration 004 yet reports no activity list: leave it alone
+    $localAt = (int) setting('activities_at');
+    $remoteAt = $export['activities_at'] ?? null;
+    $actsPull = $remoteAt > $localAt ? ['activities' => $export['activities'], 'activities_at' => (int) $remoteAt] : null;
+    $actsPush = $remoteAt !== null && $localAt > $remoteAt ? ['activities' => activities(), 'activities_at' => $localAt] : null;
 
     echo "\n" . c('Sleep Tight · sync', '1') . "\n";
     printf("  local   %3d nights  %s\n", nights($local), c('data/sleep.sqlite', '2'));
     printf("  remote  %3d nights  %s\n", nights($remote), c($cfg['url'], '2'));
     echo "\n";
-    printf("  [1] Pull   remote → local   %s\n", $toPull ? c(count($toPull) . ' change(s): ' . describe($toPull), '33') : c('up to date', '2'));
-    printf("  [2] Push   local → remote   %s\n", $toPush ? c(count($toPush) . ' change(s): ' . describe($toPush), '33') : c('up to date', '2'));
+    printf("  [1] Pull   remote → local   %s\n", changes($toPull, $actsPull));
+    printf("  [2] Push   local → remote   %s\n", changes($toPush, $actsPush));
     echo "  [3] Both ways (newest wins)\n";
     echo "  [m] Run migrations on remote\n";
     echo "  [c] Change remote URL/token\n";
@@ -83,9 +104,9 @@ while (true) {
 
     try {
         switch (strtolower(ask('Choose', 'q'))) {
-            case '1': pull($toPull); break;
-            case '2': push($cfg, $toPush); break;
-            case '3': pull($toPull); push($cfg, $toPush); break;
+            case '1': pull($toPull, $actsPull); break;
+            case '2': push($cfg, $toPush, $actsPush); break;
+            case '3': pull($toPull, $actsPull); push($cfg, $toPush, $actsPush); break;
             case 'm':
                 $r = remote_call($cfg, 'migrate', []);
                 echo $r['applied'] ? c('  applied: ' . implode(', ', $r['applied']), '32') . "\n" : "  Remote schema already up to date.\n";

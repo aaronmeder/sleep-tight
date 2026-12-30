@@ -32,6 +32,7 @@ for ($i = 45; $i >= 1; $i--) {
         'day' => json_encode($day),
         'evening' => json_encode($evening),
         'specifics' => json_encode($q < 50 ? $pick(TAGS['specifics'], 45) : []),
+        'activities' => json_encode((object) array_filter(['sex' => $pick(ACTIVITY_PARTS, 14)])),
         'note' => '',
         'updated_at' => time(),
         'deleted' => 0,

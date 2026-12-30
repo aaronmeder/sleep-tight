@@ -5,7 +5,7 @@
   --accent-grad: linear-gradient(135deg, #9c93e0, #cf93b0);
   --card-grad: linear-gradient(160deg, #231d2d, #1a1621);
   --tonal: #4a3c69; --on-tonal: #e8dcff; --outline: #51465e;
-  --good: #7fb8a4; --bad: #d98b70;
+  --good: #7fb8a4; --bad: #d98b70; --did: #2f5a4c; --on-did: #c9f0e0;
   --radius: 24px; --chip-radius: 999px; --card-border: 0px;
   --font: system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-num: ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
@@ -49,8 +49,13 @@ h2 {
 .big { font: 600 1.9rem/1 var(--font-num); font-variant-numeric: tabular-nums; }
 
 /* ---------- date bar ---------- */
-.datebar { padding-top: 14px; }
-.datebar { display: flex; align-items: center; justify-content: space-between; min-height: 64px; padding: 6px 0 10px; }
+.datebar { display: flex; align-items: center; min-height: 64px; padding: 6px 0 10px; }
+.datebar h1 { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.datebar h1 .ic { color: var(--accent2); }
+.datebar .icon { display: grid; place-items: center; flex: none; }
+.datebar .icon .ic { font-size: 1.5rem; transform: rotate(90deg); }
+#statsBack { margin-left: -14px; }
+#statsMore { margin-right: -12px; }
 .icon { width: 48px; height: 48px; font-size: 1.8rem; line-height: 1; color: var(--muted); border-radius: 24px; }
 .icon:active { background: var(--surface2); }
 .icon:disabled { opacity: .25; }
@@ -164,6 +169,24 @@ input[type=range]::-moz-range-thumb {
 .chips.connected .chip.on { background: var(--accent-grad); color: var(--accent-ink); box-shadow: 0 4px 16px -6px rgba(207, 147, 176, .55); }
 .chips.connected .chip .ic { width: 24px; height: 24px; transition: color var(--t-fx) var(--fx), transform var(--t-fast) var(--spring-fast); }
 .chips.connected .chip.on .ic { color: inherit; transform: rotate(-8deg) scale(1.1); }
+
+/* ---------- activities (log) ---------- */
+/* Deliberately quieter than the chips: a small two-part toggle per activity, green once ticked. */
+.acts-card h2 small { font-weight: 400; font-size: .8rem; margin-left: 4px; }
+.acts-card .link { margin: -10px -4px; }
+.act { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; }
+.acts-card .row + #acts { margin-top: 6px; }
+.act-l { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: .95rem; }
+.act-l .ic { color: var(--muted); }
+.parts { display: flex; flex: none; gap: 2px; }
+.part {
+  min-width: 76px; height: 36px; padding: 0 14px; font-size: .82rem; font-weight: 500; color: var(--muted);
+  background: var(--surface2); border-radius: 6px;
+  transition: background-color var(--t-fx) var(--fx), color var(--t-fx) var(--fx), border-radius var(--t-fast) var(--spring-fast);
+}
+.part:first-child { border-radius: 18px 6px 6px 18px; }
+.part:last-child { border-radius: 6px 18px 18px 6px; }
+.part.on, .part.on:first-child, .part.on:last-child { background: var(--did); color: var(--on-did); font-weight: 600; border-radius: 18px; }
 
 textarea, input[type=password], input[type=text] {
   display: block; width: 100%; margin-top: 10px; padding: 14px 16px;
@@ -296,6 +319,22 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
 .cal-grid > small { padding: 2px 0 4px; }
 
+/* activity month: green when it happened, brighter with a count when more than once */
+#actBox { padding: 6px 12px 12px; }
+#actBox .day.on:not(.did) i { background: var(--surface2); color: var(--muted); font-weight: 400; }
+#actBox .day.did i { position: relative; background: var(--did); border-color: transparent; color: var(--on-did); font-weight: 600; }
+#actBox .day.multi i { background: var(--good); color: #10231c; }
+#actBox .day i b {
+  position: absolute; top: -5px; right: -5px; min-width: 20px; padding: 2px 4px; border-radius: 10px;
+  background: var(--on-did); color: #10231c; font: 700 .62rem/1.2 var(--font-num); box-shadow: 0 0 0 2px #1d1924;
+}
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 14px 0 0; font-size: .75rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 4px; }
+.legend .k1 { background: var(--did); }
+.legend .k2 { background: var(--good); }
+.legend .k0 { border: 1px dashed var(--outline); }
+
 .seg { display: flex; background: var(--surface2); border-radius: var(--chip-radius); padding: 3px; }
 .seg button { padding: 6px 12px; font-size: .8rem; color: var(--muted); border-radius: var(--chip-radius); min-height: 32px; }
 .seg button.on { background: var(--line); color: var(--text); }
@@ -334,6 +373,24 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   background: var(--surface2); border-radius: 16px; color: var(--text); text-decoration: none; font-weight: 600;
 }
 .item:active { background: var(--line); }
+.item { gap: 12px; }
+.item .ic { color: var(--muted); }
+.item.current { background: var(--tonal); color: var(--on-tonal); }
+.item.current .ic { color: inherit; }
+.item.quiet { background: none; color: var(--muted); font-weight: 500; justify-content: center; }
+.sheet .primary { margin-top: 16px; }
+
+/* activities editor */
+.act-row { display: grid; grid-template-columns: 48px 1fr 44px; align-items: center; gap: 8px; margin-top: 8px; }
+.act-row input[type=text] { margin: 0; }
+.act-row .icon { display: grid; place-items: center; width: 44px; font-size: 1.15rem; }
+.act-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 16px; background: var(--surface2); color: var(--accent2); font-size: 1.2rem; }
+.act-icon.on { background: var(--tonal); color: var(--on-tonal); }
+.icon-grid { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; padding: 8px; border-radius: 16px; background: var(--bg); }
+.icon-grid button { display: grid; place-items: center; aspect-ratio: 1; border-radius: 12px; color: var(--muted); font-size: 1.15rem; }
+.icon-grid button:hover { background: var(--surface2); }
+.icon-grid button.on { background: var(--tonal); color: var(--on-tonal); }
+#actsEdit { max-height: 92dvh; overflow-y: auto; }
 .secret { display: block; word-break: break-all; font-size: .8rem; background: var(--bg); padding: 12px; border-radius: 12px; user-select: all; -webkit-user-select: all; min-height: 3.2em; }
 
 /* ---------- icons ---------- */
@@ -347,7 +404,7 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 /* Pressing morphs the shape as well as the size; releasing springs back with a little overshoot.
    Anything whose radius animates needs its real pill radius (half its height), not --chip-radius: from 999px
    the visible change is squeezed into the last instant and the spring's overshoot flashes square corners. */
-.step, .primary, .item, .icon, .seg button {
+.step, .primary, .item, .icon, .seg button, .act-icon {
   transition: transform var(--t-fast) var(--spring-fast), border-radius var(--t-fast) var(--spring-fast),
     background-color var(--t-fx) var(--fx), color var(--t-fx) var(--fx), box-shadow .25s;
 }
@@ -381,15 +438,15 @@ input[type=range]:active::-moz-range-thumb { transform: scale(1.25); }
 }
 
 /* Switching views: the sections rise in one after another. */
-.enter > :not(#logBody), .enter > #logBody > * { animation: rise var(--t) var(--spring) backwards; }
-.enter > :nth-child(2), .enter > #logBody > :nth-child(2) { animation-delay: 40ms; }
-.enter > :nth-child(3), .enter > #logBody > :nth-child(3) { animation-delay: 80ms; }
-.enter > :nth-child(4), .enter > #logBody > :nth-child(4) { animation-delay: 120ms; }
-.enter > :nth-child(n+5), .enter > #logBody > :nth-child(n+5) { animation-delay: 160ms; }
-.enter > .tiles { animation: none; }
-.enter > .tiles > * { animation: rise var(--t) var(--spring-fast) backwards; }
-.enter > .tiles > :nth-child(2) { animation-delay: 50ms; }
-.enter > .tiles > :nth-child(3) { animation-delay: 100ms; }
+.enter > :not(#logBody, .group), .enter > #logBody > *, .enter > .group > * { animation: rise var(--t) var(--spring) backwards; }
+.enter > #logBody > :nth-child(2), .enter > .group > :nth-child(2) { animation-delay: 40ms; }
+.enter > #logBody > :nth-child(3), .enter > .group > :nth-child(3) { animation-delay: 80ms; }
+.enter > #logBody > :nth-child(4), .enter > .group > :nth-child(4) { animation-delay: 120ms; }
+.enter > #logBody > :nth-child(n+5), .enter > .group > :nth-child(n+5) { animation-delay: 160ms; }
+.enter > .group > .tiles { animation: none; }
+.enter > .group > .tiles > * { animation: rise var(--t) var(--spring-fast) backwards; }
+.enter > .group > .tiles > :nth-child(2) { animation-delay: 50ms; }
+.enter > .group > .tiles > :nth-child(3) { animation-delay: 100ms; }
 @keyframes rise { from { opacity: 0; transform: translateY(18px) scale(.96); } }
 
 .fade-in { animation: fade-in .28s var(--fx); }

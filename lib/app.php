@@ -16,7 +16,7 @@ const TAGS = [
     ],
     'evening' => [
         'alcohol' => 'Alcohol', 'ate_a_lot' => 'Ate a lot', 'screen' => 'Screen', 'reading' => 'Reading',
-        'sports' => 'Sports', 'late' => 'Late to bed', 'spirituality' => 'Spirituality', 'spouse' => 'Spouse', 'friends' => 'Friends', 'sex' => 'Sex',
+        'sports' => 'Sports', 'late' => 'Late to bed', 'spirituality' => 'Spirituality', 'spouse' => 'Spouse', 'friends' => 'Friends',
     ],
     'specifics' => [
         'woke_early' => 'Woke very early', 'awake_night' => 'Awake during the night', 'no_sleep' => "Couldn't get to sleep",
@@ -40,7 +40,7 @@ const ICONS = [
     'day' => ['sports' => 'bicycle', 'stress' => 'lightning', 'outdoors' => 'tree', 'nap' => 'bed', 'caffeine' => 'coffee'],
     'evening' => [
         'alcohol' => 'wine', 'ate_a_lot' => 'fork-knife', 'screen' => 'device-mobile', 'reading' => 'book-open',
-        'sports' => 'bicycle', 'late' => 'moon-stars', 'spirituality' => 'hands-praying', 'spouse' => 'heart', 'friends' => 'users-three', 'sex' => 'custom-sex',
+        'sports' => 'bicycle', 'late' => 'moon-stars', 'spirituality' => 'hands-praying', 'spouse' => 'heart', 'friends' => 'users-three',
     ],
     'specifics' => ['woke_early' => 'sun-horizon', 'awake_night' => 'eye', 'no_sleep' => 'hourglass'],
     'concerns' => [
@@ -48,6 +48,16 @@ const ICONS = [
         'marriage' => 'heart-break', 'world' => 'globe-hemisphere-west', 'ai' => 'robot',
     ],
 ];
+
+/**
+ * Activities (habits) are defined in the app (settings key "activities": list of id, label, icon) and logged with
+ * the night that follows them: entries.activities is a JSON object of activity id => parts of the day before.
+ */
+const ACTIVITY_PARTS = ['day' => 'Day', 'evening' => 'Evening'];
+const ACTIVITY_ID = '/^[a-z0-9_]{1,40}$/';
+const MAX_ACTIVITIES = 12;
+/** Icons that belong to the interface and are not offered for activities. */
+const UI_ICONS = ['calendar-blank', 'chart-bar', 'dots-three', 'floppy-disk', 'plus', 'question', 'trash'];
 
 /** Inline SVG sprite with one <symbol id="i-name"> per icon file. */
 function icon_sprite(): string
@@ -61,7 +71,48 @@ function icon_sprite(): string
     return $out . '</svg>';
 }
 
-const ENTRY_COLS = ['date', 'hours', 'breaks', 'quality', 'clothing', 'day', 'evening', 'specifics', 'concerns', 'note', 'updated_at', 'deleted'];
+/** @return string[] icon names an activity can use */
+function icon_choices(): array
+{
+    $names = array_map(fn($f) => basename($f, '.svg'), glob(__DIR__ . '/../public/assets/icons/*.svg') ?: []);
+    return array_values(array_diff($names, UI_ICONS));
+}
+
+/** @return list<array{id: string, label: string, icon: string}> */
+function activities(): array
+{
+    $list = json_decode(setting('activities') ?? '[]', true);
+    return is_array($list) ? $list : [];
+}
+
+/** Validates the list from the editor. Known ids are kept so logged data stays attached; new ones come from the label. */
+function clean_activities(array $in): array
+{
+    $icons = icon_choices();
+    $out = [];
+    foreach ($in as $a) {
+        if (!is_array($a) || count($out) >= MAX_ACTIVITIES) continue;
+        $label = mb_substr(trim((string) ($a['label'] ?? '')), 0, 30);
+        if ($label === '') continue;
+        $id = (string) ($a['id'] ?? '');
+        if (!preg_match(ACTIVITY_ID, $id)) {
+            $id = substr(trim(preg_replace('/[^a-z0-9]+/', '_', strtolower($label)), '_'), 0, 30) ?: 'activity';
+        }
+        for ($base = $id, $n = 2; isset($out[$id]); $n++) $id = $base . '_' . $n;
+        $icon = (string) ($a['icon'] ?? '');
+        $out[$id] = ['id' => $id, 'label' => $label, 'icon' => in_array($icon, $icons, true) ? $icon : ''];
+    }
+    return array_values($out);
+}
+
+/** @param int|null $at when the list was edited (drives sync, newest wins); now unless given */
+function save_activities(array $list, ?int $at = null): void
+{
+    set_setting('activities', json_encode($list));
+    set_setting('activities_at', (string) ($at ?? time()));
+}
+
+const ENTRY_COLS = ['date', 'hours', 'breaks', 'quality', 'clothing', 'day', 'evening', 'specifics', 'concerns', 'activities', 'note', 'updated_at', 'deleted'];
 
 function db(): PDO
 {
@@ -191,6 +242,14 @@ function clean_entry(array $in): array
         $row[$group] = json_encode(array_values(array_intersect(array_keys($options), $picked)));
     }
     if (!concerns_apply($row['hours'], $row['breaks'])) $row['concerns'] = '[]';
+    // Not checked against the current list: what was logged for a since-removed activity is kept.
+    $acts = [];
+    foreach (is_array($in['activities'] ?? null) ? $in['activities'] : [] as $id => $parts) {
+        if (!preg_match(ACTIVITY_ID, (string) $id) || !is_array($parts) || count($acts) >= 50) continue;
+        $parts = array_values(array_intersect(array_keys(ACTIVITY_PARTS), $parts));
+        if ($parts) $acts[(string) $id] = $parts;
+    }
+    $row['activities'] = json_encode((object) $acts);
     return $row;
 }
 
@@ -215,6 +274,7 @@ function list_entries(): array
 function decode_entry(array $r): array
 {
     foreach (array_keys(TAGS) as $g) $r[$g] = json_decode($r[$g], true) ?: [];
+    $r['activities'] = (object) (json_decode($r['activities'] ?? '{}', true) ?: []);
     $r['hours'] = (float) $r['hours'];
     foreach (['breaks', 'quality', 'updated_at', 'deleted'] as $k) $r[$k] = (int) $r[$k];
     return $r;
@@ -243,8 +303,8 @@ function upsert_rows(array $rows, bool $force = false, ?PDO $pdo = null): int
     foreach ($rows as $r) {
         if (!is_array($r) || !valid_date((string) ($r['date'] ?? ''))) continue;
         $params = [];
-        // rows from an install that has not run 002 yet carry no concerns
-        foreach ($cols as $c) $params[":$c"] = $r[$c] ?? ($c === 'concerns' ? '[]' : null);
+        // rows from an install that has not run 002 or 004 yet carry no concerns or activities
+        foreach ($cols as $c) $params[":$c"] = $r[$c] ?? ['concerns' => '[]', 'activities' => '{}'][$c] ?? null;
         $st->execute($params);
         $n += $st->rowCount();
     }

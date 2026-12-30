@@ -102,6 +102,14 @@ header('Cache-Control: no-store');
     <h2>Specifics</h2><div class="chips" data-group="specifics"></div>
   </section>
 
+  <section class="card acts-card">
+    <div class="row">
+      <h2>Activities <small>the day before</small></h2>
+      <button class="link" data-edit-acts>Edit</button>
+    </div>
+    <div id="acts"></div>
+  </section>
+
   <section class="field">
     <textarea id="note" rows="2" maxlength="2000" placeholder=" "></textarea>
     <label for="note">Note</label>
@@ -112,8 +120,13 @@ header('Cache-Control: no-store');
 </main>
 
 <main id="view-stats">
-  <header class="datebar"><h1>Stats</h1></header>
+  <header class="datebar">
+    <button class="icon" id="statsBack" aria-label="Back to sleep stats" hidden>‹</button>
+    <h1 id="statsTitle">Stats</h1>
+    <button class="icon" id="statsMore" aria-haspopup="dialog" aria-label="More stats"><svg class="ic"><use href="#i-dots-three"/></svg></button>
+  </header>
 
+  <div class="group" id="statsSleep">
   <section class="tiles" id="tiles"></section>
 
   <section class="card daysbox" id="daysBox" aria-label="Logged days, tap a day to log or edit it">
@@ -137,6 +150,15 @@ header('Cache-Control: no-store');
     <p class="muted small">Average quality on nights with a tag vs. nights without it, in points.</p>
     <div id="impact"></div>
   </section>
+  </div>
+
+  <div class="group" id="statsAct" hidden>
+  <section class="tiles" id="actTiles"></section>
+  <section class="card" id="actBox">
+    <div id="actCal"></div>
+    <p class="legend"><span><i class="k1"></i>Once</span><span><i class="k2"></i>Day and evening</span><span><i class="k0"></i>Not logged</span></p>
+  </section>
+  </div>
 </main>
 
 <button id="save" class="fab" hidden><svg class="ic"><use href="#i-floppy-disk"/></svg><span id="saveLabel">Save</span></button>
@@ -151,8 +173,19 @@ header('Cache-Control: no-store');
 
 <dialog id="menu" class="sheet" aria-label="More">
   <a class="item" href="api.php?a=export">Export CSV</a>
+  <button class="item" data-edit-acts>Activities</button>
   <button class="item" id="openSettings">Settings</button>
   <button class="item" id="logout">Log out</button>
+</dialog>
+
+<dialog id="statsMenu" class="sheet" aria-label="Stats views"></dialog>
+
+<dialog id="actsEdit" class="sheet" aria-labelledby="actsTitle">
+  <h1 id="actsTitle">Activities</h1>
+  <p class="muted small">Habits you can tick off for the day and the evening before each night. Each one gets its own month view under Stats.</p>
+  <div id="actsList"></div>
+  <button class="item" id="actAdd"><svg class="ic"><use href="#i-plus"/></svg>Add activity</button>
+  <button class="primary" id="actsSave">Done</button>
 </dialog>
 
 <dialog id="settings" class="sheet" aria-labelledby="settingsTitle">
@@ -165,7 +198,13 @@ header('Cache-Control: no-store');
 </dialog>
 <?php endif ?>
 
-<script>window.TAGS = <?= json_encode(TAGS) ?>; window.ICONS = <?= json_encode(ICONS) ?>;</script>
+<script>
+window.TAGS = <?= json_encode(TAGS) ?>; window.ICONS = <?= json_encode(ICONS) ?>;
+window.PARTS = <?= json_encode(ACTIVITY_PARTS) ?>;
+<?php if ($authed): ?>
+window.ACTIVITIES = <?= json_encode(activities(), JSON_HEX_TAG) ?>; window.ICON_CHOICES = <?= json_encode(icon_choices()) ?>;
+<?php endif ?>
+</script>
 <script src="<?= $v('assets/app.js') ?>"></script>
 </body>
 </html>

@@ -59,12 +59,14 @@ let dirty = false;
 let view = 'stats';
 let range = 14;
 let picked = null;         // date selected in the chart
+let acts = window.ACTIVITIES || []; // activity definitions: { id, label, icon }
+let stat = 'sleep';        // stats view: 'sleep' or an activity id
 
 const sorted = () => Object.values(entries).sort((a, b) => a.date < b.date ? -1 : 1);
 
 function blank(date) {
   // New night: sensible defaults, nothing pre-selected.
-  return { date, hours: 7.5, breaks: 0, quality: 70, clothing: [], day: [], evening: [], specifics: [], concerns: [], note: '' };
+  return { date, hours: 7.5, breaks: 0, quality: 70, clothing: [], day: [], evening: [], specifics: [], concerns: [], activities: {}, note: '' };
 }
 
 function open(date) {
@@ -73,6 +75,7 @@ function open(date) {
   const dir = f && date !== f.date ? (date > f.date ? 'from-right' : 'from-left') : null;
   f = entries[date] ? structuredClone(entries[date]) : blank(date);
   for (const g of GROUPS) f[g] = (f[g] || []).filter(slug => slug in TAGS[g]);
+  if (!f.activities || Array.isArray(f.activities)) f.activities = {};
   dirty = false;
   renderLog();
   if (dir) play($('#logBody'), dir);
@@ -131,10 +134,22 @@ function renderLog() {
     $(`.chips[data-group=${g}]`).innerHTML = Object.entries(TAGS[g]).map(([slug, label]) =>
       `<button type="button" class="chip${f[g].includes(slug) ? ' on' : ''}" data-tag="${slug}" aria-pressed="${f[g].includes(slug)}">${icon((ICONS[g] || {})[slug])}${esc(label)}</button>`).join('');
   }
+  renderActs();
   $('#note').value = f.note;
   growNote();
   $('#del').hidden = !entries[f.date];
   renderSave();
+}
+
+// Activities: one quiet row each, ticked for the day and/or the evening before.
+function renderActs() {
+  $('#acts').innerHTML = acts.length ? acts.map(a => `<div class="act" data-act="${esc(a.id)}">
+      <span class="act-l">${icon(a.icon)}<span>${esc(a.label)}</span></span>
+      <span class="parts" role="group" aria-label="${esc(a.label)}">${Object.entries(PARTS).map(([p, label]) => {
+        const on = (f.activities[a.id] || []).includes(p);
+        return `<button type="button" class="part${on ? ' on' : ''}" data-part="${p}" aria-pressed="${on}">${label}</button>`;
+      }).join('')}</span>
+    </div>`).join('') : '<p class="muted small">Nothing to track yet. Add an activity with Edit.</p>';
 }
 
 // Week strip: Monday to Sunday around the open night, hours slept under each logged day.
@@ -172,6 +187,18 @@ document.addEventListener('click', e => {
     f[k] = next;
     tick();
     renderValues(k);
+    return touch();
+  }
+  const part = e.target.closest('.part');
+  if (part) {
+    const id = part.closest('.act').dataset.act, p = part.dataset.part;
+    const on = !(f.activities[id] || []).includes(p);
+    const now = Object.keys(PARTS).filter(k => k === p ? on : (f.activities[id] || []).includes(k));
+    if (now.length) f.activities[id] = now; else delete f.activities[id];
+    part.classList.toggle('on', on);
+    part.setAttribute('aria-pressed', on);
+    if (on) play(part, 'pop');
+    tick();
     return touch();
   }
   const chip = e.target.closest('.chip');
@@ -239,10 +266,11 @@ $('#del').addEventListener('click', async () => {
 // --- tabs -------------------------------------------------------------------
 $('.tabs').addEventListener('click', e => {
   const v = (e.target.closest('[data-view]') || {}).dataset;
-  if (v && v.view !== view) { tick(); show(v.view); }
+  if (v && (v.view !== view || (view === 'stats' && stat !== 'sleep'))) { tick(); show(v.view); }
 });
 
 function show(v) {
+  if (v === 'stats' && view === 'stats') stat = 'sleep'; // tapping Stats again leads back to the overview
   view = v;
   $('#view-log').hidden = v !== 'log';
   $('#view-stats').hidden = v !== 'stats';
@@ -258,11 +286,98 @@ const avg = (list, key) => list.length ? list.reduce((s, e) => s + e[key], 0) / 
 const within = n => { const from = addDays(today(), -n); return sorted().filter(e => e.date > from); };
 
 function renderStats() {
+  const act = acts.find(a => a.id === stat);
+  if (!act) stat = 'sleep';
+  $('#statsSleep').hidden = !!act;
+  $('#statsAct').hidden = !act;
+  $('#statsBack').hidden = !act;
+  $('#statsTitle').innerHTML = act ? icon(act.icon) + esc(act.label) : 'Stats';
+  if (act) return renderActivity(act);
   renderTiles();
   renderDays();
   renderChart(true);
   renderImpact();
 }
+
+// --- stats: other views (one per activity) ----------------------------------
+const statsMenu = $('#statsMenu');
+$('#statsMore').addEventListener('click', () => {
+  const item = (id, label, ic) => `<button class="item${stat === id ? ' current' : ''}" data-stat="${esc(id)}"${stat === id ? ' aria-current="true"' : ''}>${icon(ic)}${esc(label)}</button>`;
+  statsMenu.innerHTML = item('sleep', 'Sleep', 'bed') + acts.map(a => item(a.id, a.label, a.icon)).join('') +
+    '<button class="item quiet" data-edit-acts>Edit activities</button>';
+  tick();
+  statsMenu.showModal();
+});
+statsMenu.addEventListener('click', e => {
+  const b = e.target.closest('[data-stat]');
+  if (e.target === statsMenu || b) statsMenu.close();
+  if (b && b.dataset.stat !== stat) setStat(b.dataset.stat);
+});
+$('#statsBack').addEventListener('click', () => { tick(); setStat('sleep'); });
+
+function setStat(id) {
+  stat = id;
+  actMonth = today().slice(0, 7) + '-01';
+  renderStats();
+  play($('#view-stats'), 'enter');
+  scrollTo(0, 0);
+}
+
+// What happened on a calendar day is logged with the night that follows it (the entry dated one day later).
+const partsOn = (id, d) => ((entries[addDays(d, 1)] || {}).activities || {})[id] || [];
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+let actMonth = today().slice(0, 7) + '-01'; // first day of the month shown
+
+function renderActivity(act) {
+  const t = today(), thisMonth = t.slice(0, 7) + '-01';
+  const first = parse(actMonth), y = first.getFullYear(), m = first.getMonth();
+  const count = new Date(y, m + 1, 0).getDate(), lead = (first.getDay() + 6) % 7; // weeks start on Monday
+  const dates = Array.from({ length: count }, (_, i) => iso(new Date(y, m, i + 1)));
+  const tally = list => {
+    const n = list.map(d => partsOn(act.id, d).length);
+    return { days: n.filter(Boolean).length, times: n.reduce((a, b) => a + b, 0) };
+  };
+  const month = tally(dates), recent = tally(Array.from({ length: 30 }, (_, i) => addDays(t, -i)));
+  const last = Object.keys(entries).filter(d => ((entries[d].activities || {})[act.id] || []).length).sort().pop();
+  const ago = last ? Math.round((parse(t) - parse(addDays(last, -1))) / 864e5) : null;
+  const tile = (label, value, sub) => `<div class="tile"><span>${label}</span><b>${value}</b><small>${sub}</small></div>`;
+  $('#actTiles').innerHTML =
+    tile(first.toLocaleDateString('en-GB', { month: 'long' }), plural(month.days, 'day'), plural(month.times, 'time')) +
+    tile('Last 30 days', plural(recent.days, 'day'), plural(recent.times, 'time')) +
+    tile('Last time', ago == null ? '–' : ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : `${ago}d ago`,
+      last ? fmt(addDays(last, -1), { weekday: 'short', day: 'numeric', month: 'short' }) : 'not yet');
+
+  const cell = d => {
+    const parts = partsOn(act.id, d), n = parts.length, night = addDays(d, 1), logged = !!entries[night];
+    const what = n ? parts.map(p => PARTS[p].toLowerCase()).join(' and ') : logged ? 'no' : 'not logged';
+    return `<button class="day${logged ? ' on' : ''}${n ? ' did' : ''}${n > 1 ? ' multi' : ''}${d === t ? ' today' : ''}" data-night="${night}"${night > t ? ' disabled' : ''}
+      aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}: ${what}"><i>${parse(d).getDate()}${n > 1 ? `<b>${n}×</b>` : ''}</i></button>`;
+  };
+  $('#actCal').innerHTML = `<div class="cal-head">
+      <button class="icon" id="actPrev" aria-label="Previous month">‹</button>
+      <span><b>${first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</b></span>
+      <button class="icon" id="actNext" aria-label="Next month"${actMonth >= thisMonth ? ' disabled' : ''}>›</button>
+    </div>
+    <div class="cal-grid">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<small>${d}</small>`).join('')}${'<span></span>'.repeat(lead)}${dates.map(cell).join('')}</div>`;
+}
+
+$('#actBox').addEventListener('click', e => {
+  const day = e.target.closest('.day');
+  if (day) { // a day's activities are edited with the night that follows it
+    tick();
+    open(day.dataset.night);
+    if (f.date === day.dataset.night) show('log');
+    return;
+  }
+  const nav = e.target.closest('#actPrev, #actNext');
+  if (nav) {
+    const d = parse(actMonth), step = nav.id === 'actPrev' ? -1 : 1;
+    actMonth = iso(new Date(d.getFullYear(), d.getMonth() + step, 1));
+    tick();
+    renderStats();
+    play($('#actCal .cal-grid'), step < 0 ? 'from-left' : 'from-right');
+  }
+});
 
 function renderTiles() {
   const w = within(7), m = within(30);
@@ -432,6 +547,12 @@ function renderImpact() {
     if (yes.length < MIN || no.length < MIN) continue;
     rows.push({ label, group: g, slug, n: yes.length, delta: avg(yes, 'quality') - avg(no, 'quality') });
   }
+  for (const a of acts) {
+    const did = e => ((e.activities || {})[a.id] || []).length > 0;
+    const yes = all.filter(did), no = all.filter(e => !did(e));
+    if (yes.length < MIN || no.length < MIN) continue;
+    rows.push({ label: a.label, icon: a.icon, n: yes.length, delta: avg(yes, 'quality') - avg(no, 'quality') });
+  }
   if (!rows.length) {
     $('#impact').innerHTML = `<p class="muted small">Shows up once a tag has at least ${MIN} nights with it and ${MIN} without.</p>`;
     return;
@@ -442,7 +563,7 @@ function renderImpact() {
   $('#impact').innerHTML = rows.map((r, i) => {
     const w = Math.abs(r.delta) / max * 50, pos = r.delta >= 0, v = Math.round(r.delta);
     return `<div class="imp">
-      <span class="imp-l">${icon((ICONS[r.group] || {})[r.slug])}<span>${esc(r.label)}${names[r.group] ? ` <small>${names[r.group]}</small>` : ''}</span></span>
+      <span class="imp-l">${icon(r.icon || (ICONS[r.group] || {})[r.slug])}<span>${esc(r.label)}${names[r.group] ? ` <small>${names[r.group]}</small>` : ''}</span></span>
       <span class="imp-bar"><i class="${pos ? 'pos' : 'neg'}" style="width:${w}%;${pos ? 'left:50%' : 'right:50%'};animation-delay:${i * 25}ms"></i></span>
       <span class="imp-v">${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} <small>${r.n}×</small></span>
     </div>`;
@@ -462,6 +583,67 @@ $('#copyToken').addEventListener('click', async e => {
   catch (err) { e.target.textContent = 'Select the token and copy it'; }
   setTimeout(() => { e.target.textContent = 'Copy token'; }, 2000);
 });
+
+// --- activities editor ------------------------------------------------------
+const actsEdit = $('#actsEdit');
+let draft = [];            // working copy while the editor is open
+let picking = -1;          // index of the row whose icon grid is open
+
+function renderDraft() {
+  $('#actsList').innerHTML = draft.map((a, i) => `<div class="act-row" data-i="${i}">
+      <button type="button" class="act-icon${picking === i ? ' on' : ''}" data-pick aria-expanded="${picking === i}" aria-label="Choose icon">${icon(a.icon || 'question')}</button>
+      <input type="text" value="${esc(a.label)}" maxlength="30" placeholder="Name" aria-label="Activity name" enterkeyhint="done">
+      <button type="button" class="icon" data-remove aria-label="Remove ${esc(a.label || 'activity')}">${icon('trash')}</button>
+      ${picking === i ? `<div class="icon-grid">${ICON_CHOICES.map(n =>
+        `<button type="button" class="${n === a.icon ? 'on' : ''}" data-icon="${n}" aria-label="${n.replace(/^custom-/, '').replace(/-/g, ' ')}" aria-pressed="${n === a.icon}">${icon(n)}</button>`).join('')}</div>` : ''}
+    </div>`).join('');
+  $('#actAdd').hidden = draft.length >= 12;
+}
+
+document.addEventListener('click', e => {
+  if (!e.target.closest('[data-edit-acts]')) return;
+  for (const d of [menu, statsMenu]) if (d.open) d.close();
+  draft = structuredClone(acts);
+  picking = -1;
+  renderDraft();
+  actsEdit.showModal();
+});
+
+actsEdit.addEventListener('input', e => {
+  const row = e.target.closest('.act-row');
+  if (row) draft[row.dataset.i].label = e.target.value;
+});
+actsEdit.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); e.target.blur(); }
+});
+actsEdit.addEventListener('click', async e => {
+  if (e.target === actsEdit) return actsEdit.close(); // backdrop: discard
+  const row = e.target.closest('.act-row'), i = row && Number(row.dataset.i);
+  const pick = e.target.closest('[data-icon]');
+  if (pick) { draft[i].icon = pick.dataset.icon; picking = -1; tick(); return renderDraft(); }
+  if (e.target.closest('[data-pick]')) { picking = picking === i ? -1 : i; tick(); return renderDraft(); }
+  if (e.target.closest('[data-remove]')) {
+    if (draft[i].id && !confirm(`Remove “${draft[i].label}”? What you logged for it is kept and returns if you add it again under the same name.`)) return;
+    draft.splice(i, 1);
+    picking = -1;
+    return renderDraft();
+  }
+  if (e.target.closest('#actAdd')) {
+    draft.push({ id: '', label: '', icon: '' });
+    picking = -1;
+    renderDraft();
+    return $$('.act-row input', actsEdit).pop().focus();
+  }
+  if (e.target.closest('#actsSave')) {
+    try {
+      acts = (await api('activities', { activities: draft })).activities;
+      actsEdit.close();
+      renderActs();
+      if (view === 'stats') renderStats();
+    } catch (err) { alert(err.message); }
+  }
+});
+
 for (const d of [menu, settings]) {
   // close on backdrop tap, on [data-close], and after picking a link
   d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close], a')) d.close(); });
