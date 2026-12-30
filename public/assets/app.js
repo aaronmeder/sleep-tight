@@ -59,8 +59,17 @@ let dirty = false;
 let view = 'stats';
 let range = 14;
 let picked = null;         // date selected in the chart
-let acts = window.ACTIVITIES || []; // activity definitions: { id, label, icon }
+let acts = window.ACTIVITIES || []; // activity definitions: { id, label, icon, sleep }
+let actLog = {};           // "date|activity id" -> { n, parts }: how often it happened that calendar day
 let stat = 'sleep';        // stats view: 'sleep' or an activity id
+
+const NONE = Object.freeze({ n: 0, parts: [] });
+const logged = (id, date) => actLog[date + '|' + id] || NONE;
+const setLog = rows => { actLog = {}; for (const r of rows) actLog[r.date + '|' + r.activity] = { n: r.n, parts: r.parts }; };
+/** Activities that also sit on the sleep screen, as chips under "Day before" and "Evening before". */
+const sleepActs = () => acts.filter(a => a.sleep);
+/** Their ticks for a night: the day and evening before it are the previous calendar day. */
+const ticksFor = date => Object.fromEntries(sleepActs().map(a => [a.id, [...logged(a.id, addDays(date, -1)).parts]]));
 
 const sorted = () => Object.values(entries).sort((a, b) => a.date < b.date ? -1 : 1);
 
@@ -75,7 +84,7 @@ function open(date) {
   const dir = f && date !== f.date ? (date > f.date ? 'from-right' : 'from-left') : null;
   f = entries[date] ? structuredClone(entries[date]) : blank(date);
   for (const g of GROUPS) f[g] = (f[g] || []).filter(slug => slug in TAGS[g]);
-  if (!f.activities || Array.isArray(f.activities)) f.activities = {};
+  f.activities = ticksFor(date);
   dirty = false;
   renderLog();
   if (dir) play($('#logBody'), dir);
@@ -130,10 +139,7 @@ function renderLog() {
   $('#datePick').max = t;
   renderWeek();
   renderValues();
-  for (const g of GROUPS) {
-    $(`.chips[data-group=${g}]`).innerHTML = Object.entries(TAGS[g]).map(([slug, label]) =>
-      `<button type="button" class="chip${f[g].includes(slug) ? ' on' : ''}" data-tag="${slug}" aria-pressed="${f[g].includes(slug)}">${icon((ICONS[g] || {})[slug])}${esc(label)}</button>`).join('');
-  }
+  renderChips();
   renderActs();
   $('#note').value = f.note;
   growNote();
@@ -141,16 +147,52 @@ function renderLog() {
   renderSave();
 }
 
-// Activities: one quiet row each, ticked for the day and/or the evening before.
-function renderActs() {
-  $('#acts').innerHTML = acts.length ? acts.map(a => `<div class="act" data-act="${esc(a.id)}">
-      <span class="act-l">${icon(a.icon)}<span>${esc(a.label)}</span></span>
-      <span class="parts" role="group" aria-label="${esc(a.label)}">${Object.entries(PARTS).map(([p, label]) => {
-        const on = (f.activities[a.id] || []).includes(p);
-        return `<button type="button" class="part${on ? ' on' : ''}" data-part="${p}" aria-pressed="${on}">${label}</button>`;
-      }).join('')}</span>
-    </div>`).join('') : '<p class="muted small">Nothing to track yet. Add an activity with Edit.</p>';
+function renderChips() {
+  for (const g of GROUPS) {
+    const chip = (attr, on, ic, label) =>
+      `<button type="button" class="chip${on ? ' on' : ''}" ${attr} aria-pressed="${on}">${icon(ic)}${esc(label)}</button>`;
+    $(`.chips[data-group=${g}]`).innerHTML =
+      Object.entries(TAGS[g]).map(([slug, label]) => chip(`data-tag="${slug}"`, f[g].includes(slug), (ICONS[g] || {})[slug], label)).join('') +
+      (g in PARTS ? sleepActs().map(a => chip(`data-act="${esc(a.id)}"`, (f.activities[a.id] || []).includes(g), a.icon, a.label)).join('') : '');
+  }
 }
+
+/** A small − n + counter that logs straight away, without the Save button. */
+const counter = (a, date) => {
+  const n = logged(a.id, date).n;
+  return `<span class="count${n ? ' on' : ''}" data-act="${esc(a.id)}" data-date="${date}">
+    <button type="button" data-log="-1" aria-label="One less"${n ? '' : ' disabled'}>−</button>
+    <output aria-label="${esc(a.label)}: ${n} time${n === 1 ? '' : 's'}">${n}</output>
+    <button type="button" data-log="1" aria-label="One more">+</button></span>`;
+};
+
+// Activities card: counts for the calendar day of the open night, saved as you tap.
+function renderActs() {
+  $('#actsDay').textContent = f.date === today() ? 'today' : fmt(f.date, { weekday: 'short', day: 'numeric', month: 'short' });
+  $('#acts').innerHTML = acts.length
+    ? acts.map(a => `<div class="act"><span class="act-l">${icon(a.icon)}<span>${esc(a.label)}</span></span>${counter(a, f.date)}</div>`).join('')
+    : '<p class="muted small">Nothing to track yet. Add an activity with Edit.</p>';
+}
+
+async function logActivity(id, date, n) {
+  try {
+    const r = await api('log_activity', { date, activity: id, n });
+    if (r.n) actLog[date + '|' + id] = { n: r.n, parts: r.parts }; else delete actLog[date + '|' + id];
+    // the open night's chips show the same day's ticks
+    if (f && date === addDays(f.date, -1) && id in f.activities) { f.activities[id] = [...r.parts]; renderChips(); }
+    renderActs();
+    if (dayLog.open) renderDayLog();
+    if (view === 'stats') renderStats();
+  } catch (err) { alert(err.message); }
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-log]');
+  if (!b) return;
+  const { act, date } = b.closest('.count').dataset;
+  tick();
+  logActivity(act, date, logged(act, date).n + Number(b.dataset.log));
+});
 
 // Week strip: Monday to Sunday around the open night, hours slept under each logged day.
 let shownWeek = null, shownDate = null;
@@ -189,26 +231,16 @@ document.addEventListener('click', e => {
     renderValues(k);
     return touch();
   }
-  const part = e.target.closest('.part');
-  if (part) {
-    const id = part.closest('.act').dataset.act, p = part.dataset.part;
-    const on = !(f.activities[id] || []).includes(p);
-    const now = Object.keys(PARTS).filter(k => k === p ? on : (f.activities[id] || []).includes(k));
-    if (now.length) f.activities[id] = now; else delete f.activities[id];
-    part.classList.toggle('on', on);
-    part.setAttribute('aria-pressed', on);
-    if (on) play(part, 'pop');
-    tick();
-    return touch();
-  }
   const chip = e.target.closest('.chip');
   if (chip) {
-    const box = chip.parentElement, g = box.dataset.group, slug = chip.dataset.tag, single = SINGLE.includes(g);
-    const on = !f[g].includes(slug);
+    const box = chip.parentElement, g = box.dataset.group, single = SINGLE.includes(g);
+    // an activity's chip ticks this part (day or evening) of the day before; a tag's chip toggles the tag
+    const act = chip.dataset.act, slug = chip.dataset.tag, list = act ? f.activities[act] : f[g], value = act ? g : slug;
+    const on = !list.includes(value);
     if (single) f[g] = on ? [slug] : [];
-    else on ? f[g].push(slug) : f[g].splice(f[g].indexOf(slug), 1);
+    else on ? list.push(value) : list.splice(list.indexOf(value), 1);
     $$('.chip', box).forEach(c => {
-      const sel = f[g].includes(c.dataset.tag);
+      const sel = c.dataset.act ? f.activities[c.dataset.act].includes(g) : f[g].includes(c.dataset.tag);
       c.classList.toggle('on', sel);
       c.setAttribute('aria-pressed', sel);
     });
@@ -238,8 +270,9 @@ saveBtn.addEventListener('click', async () => {
   saveBtn.disabled = true;
   try {
     if (!concernsApply()) f.concerns = [];
-    await api('save', f);
+    setLog((await api('save', f)).log);
     entries[f.date] = structuredClone(f);
+    renderActs();
     dirty = false;
     $('#del').hidden = false;
     renderWeek();
@@ -266,11 +299,13 @@ $('#del').addEventListener('click', async () => {
 // --- tabs -------------------------------------------------------------------
 $('.tabs').addEventListener('click', e => {
   const v = (e.target.closest('[data-view]') || {}).dataset;
-  if (v && (v.view !== view || (view === 'stats' && stat !== 'sleep'))) { tick(); show(v.view); }
+  if (!v || (v.view === view && (view !== 'stats' || stat === 'sleep'))) return;
+  if (v.view === view) stat = 'sleep'; // tapping Stats again leads back to the overview
+  tick();
+  show(v.view);
 });
 
 function show(v) {
-  if (v === 'stats' && view === 'stats') stat = 'sleep'; // tapping Stats again leads back to the overview
   view = v;
   $('#view-log').hidden = v !== 'log';
   $('#view-stats').hidden = v !== 'stats';
@@ -279,7 +314,35 @@ function show(v) {
   if (v === 'stats') renderStats();
   play($('#view-' + v), 'enter');
   scrollTo(0, 0);
+  remember();
 }
+
+// --- back -------------------------------------------------------------------
+// Every screen change is a history entry, so the system back gesture (the edge swipe on a phone) steps back
+// through the app's screens. Installed on the home screen there is nothing behind the first screen, and going
+// back past it would leave a blank page: there the app stays where it is.
+const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let restoring = false;
+function remember() {
+  const s = history.state;
+  if (restoring || (s && s.view === view && s.stat === stat)) return;
+  history.pushState({ view, stat }, '');
+}
+addEventListener('popstate', e => {
+  const open = $$('dialog[open]');
+  if (open.length) { // back closes a sheet first
+    open.forEach(d => d.close());
+    return history.pushState({ view, stat }, '');
+  }
+  const s = e.state;
+  if (!s || !s.view) { if (installed) history.pushState({ view, stat }, ''); return; }
+  restoring = true;
+  stat = s.stat;
+  show(s.view);
+  restoring = false;
+});
+// a page brought back from the browser's cache may be stale or empty: load it fresh
+addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 
 // --- stats ------------------------------------------------------------------
 const avg = (list, key) => list.length ? list.reduce((s, e) => s + e[key], 0) / list.length : null;
@@ -321,10 +384,9 @@ function setStat(id) {
   renderStats();
   play($('#view-stats'), 'enter');
   scrollTo(0, 0);
+  remember();
 }
 
-// What happened on a calendar day is logged with the night that follows it (the entry dated one day later).
-const partsOn = (id, d) => ((entries[addDays(d, 1)] || {}).activities || {})[id] || [];
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 let actMonth = today().slice(0, 7) + '-01'; // first day of the month shown
 
@@ -333,41 +395,58 @@ function renderActivity(act) {
   const first = parse(actMonth), y = first.getFullYear(), m = first.getMonth();
   const count = new Date(y, m + 1, 0).getDate(), lead = (first.getDay() + 6) % 7; // weeks start on Monday
   const dates = Array.from({ length: count }, (_, i) => iso(new Date(y, m, i + 1)));
-  const tally = list => {
-    const n = list.map(d => partsOn(act.id, d).length);
-    return { days: n.filter(Boolean).length, times: n.reduce((a, b) => a + b, 0) };
-  };
-  const month = tally(dates), recent = tally(Array.from({ length: 30 }, (_, i) => addDays(t, -i)));
-  const last = Object.keys(entries).filter(d => ((entries[d].activities || {})[act.id] || []).length).sort().pop();
-  const ago = last ? Math.round((parse(t) - parse(addDays(last, -1))) / 864e5) : null;
+
+  // every day it was logged, oldest first
+  const days = Object.keys(actLog).filter(k => k.endsWith('|' + act.id)).map(k => k.slice(0, 10)).sort();
+  const times = list => list.reduce((sum, d) => sum + logged(act.id, d).n, 0);
+  const from = addDays(t, -30), recent = days.filter(d => d > from);
+  // average gap: the span from the first to the last logged day, shared between the steps from one to the next
+  const gap = days.length > 1 ? (parse(days[days.length - 1]) - parse(days[0])) / 864e5 / (days.length - 1) : null;
   const tile = (label, value, sub) => `<div class="tile"><span>${label}</span><b>${value}</b><small>${sub}</small></div>`;
   $('#actTiles').innerHTML =
-    tile(first.toLocaleDateString('en-GB', { month: 'long' }), plural(month.days, 'day'), plural(month.times, 'time')) +
-    tile('Last 30 days', plural(recent.days, 'day'), plural(recent.times, 'time')) +
-    tile('Last time', ago == null ? '–' : ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : `${ago}d ago`,
-      last ? fmt(addDays(last, -1), { weekday: 'short', day: 'numeric', month: 'short' }) : 'not yet');
+    tile('Last 30 days', times(recent), `on ${plural(recent.length, 'day')}`) +
+    tile('All time', times(days), days.length ? `since ${fmt(days[0], { day: 'numeric', month: 'short', year: '2-digit' })}` : 'not yet') +
+    tile('Days between', gap == null ? '–' : gap.toFixed(2), 'on average');
+
+  const now = logged(act.id, t).n;
+  $('#logToday span').textContent = now ? `Log again today (${now}× so far)` : 'Log today';
 
   const cell = d => {
-    const parts = partsOn(act.id, d), n = parts.length, night = addDays(d, 1), logged = !!entries[night];
-    const what = n ? parts.map(p => PARTS[p].toLowerCase()).join(' and ') : logged ? 'no' : 'not logged';
-    return `<button class="day${logged ? ' on' : ''}${n ? ' did' : ''}${n > 1 ? ' multi' : ''}${d === t ? ' today' : ''}" data-night="${night}"${night > t ? ' disabled' : ''}
-      aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}: ${what}"><i>${parse(d).getDate()}${n > 1 ? `<b>${n}×</b>` : ''}</i></button>`;
+    const n = logged(act.id, d).n;
+    return `<button class="day${n ? ' did' : ''}${n > 1 ? ' multi' : ''}${d === t ? ' today' : ''}" data-date="${d}"${d > t ? ' disabled' : ''}
+      aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}: ${n ? plural(n, 'time') : 'not logged'}"><i>${parse(d).getDate()}${n > 1 ? `<b>${n}×</b>` : ''}</i></button>`;
   };
   $('#actCal').innerHTML = `<div class="cal-head">
       <button class="icon" id="actPrev" aria-label="Previous month">‹</button>
-      <span><b>${first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</b></span>
+      <span><b>${first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</b> <small>${times(dates.filter(d => logged(act.id, d).n))}×</small></span>
       <button class="icon" id="actNext" aria-label="Next month"${actMonth >= thisMonth ? ' disabled' : ''}>›</button>
     </div>
     <div class="cal-grid">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<small>${d}</small>`).join('')}${'<span></span>'.repeat(lead)}${dates.map(cell).join('')}</div>`;
 }
 
+// Tapping a day opens a small sheet with that day's counter.
+const dayLog = $('#dayLog');
+let dayLogDate = null;
+function renderDayLog() {
+  const act = acts.find(a => a.id === stat);
+  if (!act) return dayLog.close();
+  $('#dayLogTitle').textContent = dayLogDate === today() ? 'Today' : fmt(dayLogDate, { weekday: 'long', day: 'numeric', month: 'long' });
+  $('#dayLogBody').innerHTML = `<div class="act"><span class="act-l">${icon(act.icon)}<span>${esc(act.label)}</span></span>${counter(act, dayLogDate)}</div>`;
+}
+
+$('#logToday').addEventListener('click', () => {
+  tick(20);
+  play($('#logToday'), 'done');
+  logActivity(stat, today(), logged(stat, today()).n + 1);
+});
+
 $('#actBox').addEventListener('click', e => {
   const day = e.target.closest('.day');
-  if (day) { // a day's activities are edited with the night that follows it
+  if (day) {
     tick();
-    open(day.dataset.night);
-    if (f.date === day.dataset.night) show('log');
-    return;
+    dayLogDate = day.dataset.date;
+    renderDayLog();
+    return dayLog.showModal();
   }
   const nav = e.target.closest('#actPrev, #actNext');
   if (nav) {
@@ -548,7 +627,7 @@ function renderImpact() {
     rows.push({ label, group: g, slug, n: yes.length, delta: avg(yes, 'quality') - avg(no, 'quality') });
   }
   for (const a of acts) {
-    const did = e => ((e.activities || {})[a.id] || []).length > 0;
+    const did = e => logged(a.id, addDays(e.date, -1)).n > 0; // on the day before the night
     const yes = all.filter(did), no = all.filter(e => !did(e));
     if (yes.length < MIN || no.length < MIN) continue;
     rows.push({ label: a.label, icon: a.icon, n: yes.length, delta: avg(yes, 'quality') - avg(no, 'quality') });
@@ -594,6 +673,7 @@ function renderDraft() {
       <button type="button" class="act-icon${picking === i ? ' on' : ''}" data-pick aria-expanded="${picking === i}" aria-label="Choose icon">${icon(a.icon || 'question')}</button>
       <input type="text" value="${esc(a.label)}" maxlength="30" placeholder="Name" aria-label="Activity name" enterkeyhint="done">
       <button type="button" class="icon" data-remove aria-label="Remove ${esc(a.label || 'activity')}">${icon('trash')}</button>
+      <label class="act-opt"><input type="checkbox" data-sleep${a.sleep ? ' checked' : ''}>Also on the sleep screen, for the day and evening before</label>
       ${picking === i ? `<div class="icon-grid">${ICON_CHOICES.map(n =>
         `<button type="button" class="${n === a.icon ? 'on' : ''}" data-icon="${n}" aria-label="${n.replace(/^custom-/, '').replace(/-/g, ' ')}" aria-pressed="${n === a.icon}">${icon(n)}</button>`).join('')}</div>` : ''}
     </div>`).join('');
@@ -611,10 +691,12 @@ document.addEventListener('click', e => {
 
 actsEdit.addEventListener('input', e => {
   const row = e.target.closest('.act-row');
-  if (row) draft[row.dataset.i].label = e.target.value;
+  if (!row) return;
+  if (e.target.matches('[data-sleep]')) draft[row.dataset.i].sleep = e.target.checked;
+  else draft[row.dataset.i].label = e.target.value;
 });
 actsEdit.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); e.target.blur(); }
+  if (e.key === 'Enter' && e.target.matches('input[type=text]')) { e.preventDefault(); e.target.blur(); }
 });
 actsEdit.addEventListener('click', async e => {
   if (e.target === actsEdit) return actsEdit.close(); // backdrop: discard
@@ -629,22 +711,25 @@ actsEdit.addEventListener('click', async e => {
     return renderDraft();
   }
   if (e.target.closest('#actAdd')) {
-    draft.push({ id: '', label: '', icon: '' });
+    draft.push({ id: '', label: '', icon: '', sleep: false });
     picking = -1;
     renderDraft();
-    return $$('.act-row input', actsEdit).pop().focus();
+    return $$('.act-row input[type=text]', actsEdit).pop().focus();
   }
   if (e.target.closest('#actsSave')) {
     try {
       acts = (await api('activities', { activities: draft })).activities;
       actsEdit.close();
+      // keep ticks already made on the open night; pick up the stored ones for an activity that just moved here
+      f.activities = { ...ticksFor(f.date), ...Object.fromEntries(Object.entries(f.activities).filter(([id]) => sleepActs().some(a => a.id === id))) };
+      renderChips();
       renderActs();
       if (view === 'stats') renderStats();
     } catch (err) { alert(err.message); }
   }
 });
 
-for (const d of [menu, settings]) {
+for (const d of [menu, settings, dayLog]) {
   // close on backdrop tap, on [data-close], and after picking a link
   d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close], a')) d.close(); });
 }
@@ -653,7 +738,9 @@ addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
 
 api('list').then(r => {
   for (const e of r.entries) entries[e.date] = e;
+  setLog(r.log);
   open(today());
+  history.replaceState({ root: true }, ''); // the entry the back gesture must not go past, see "back" above
   show(view);
 }).catch(err => alert(err.message));
 })();

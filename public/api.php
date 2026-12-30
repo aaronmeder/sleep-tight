@@ -72,13 +72,25 @@ try {
 
         case 'list':
             require_auth();
-            out(['entries' => list_entries()]);
+            out(['entries' => list_entries(), 'log' => activity_log()]);
 
         case 'save':
             $b = body();
             require_auth();
-            save_entry(clean_entry($b));
-            out(['ok' => true]);
+            $row = clean_entry($b);
+            save_entry($row);
+            // the day and evening before the night are the previous calendar day
+            set_activity_parts(date('Y-m-d', strtotime($row['date'] . ' -1 day')), is_array($b['activities'] ?? null) ? $b['activities'] : []);
+            out(['ok' => true, 'log' => activity_log()]);
+
+        case 'log_activity':
+            $b = body();
+            require_auth();
+            $date = (string) ($b['date'] ?? '');
+            $id = (string) ($b['activity'] ?? '');
+            if (!valid_date($date) || $date > date('Y-m-d', time() + 86400)) out(['error' => 'Invalid date'], 422);
+            if (!preg_match(ACTIVITY_ID, $id)) out(['error' => 'Unknown activity'], 422);
+            out(log_activity($date, $id, (int) ($b['n'] ?? 0)));
 
         case 'delete':
             $b = body();
@@ -103,12 +115,9 @@ try {
             header('Content-Type: text/csv; charset=utf-8');
             header('Content-Disposition: attachment; filename="sleep-tight.csv"');
             $f = fopen('php://output', 'w');
-            $cols = ['date', 'hours', 'breaks', 'quality', 'clothing', 'day', 'evening', 'specifics', 'concerns', 'activities', 'note'];
+            $cols = ['date', 'hours', 'breaks', 'quality', 'clothing', 'day', 'evening', 'specifics', 'concerns', 'note'];
             fputcsv($f, $cols, escape: '');
             foreach (list_entries() as $e) {
-                // activities read "sex:day+evening|sports:day"
-                $acts = (array) $e['activities'];
-                $e['activities'] = array_map(fn($id) => $id . ':' . implode('+', $acts[$id]), array_keys($acts));
                 fputcsv($f, array_map(fn($c) => is_array($e[$c]) ? implode('|', $e[$c]) : $e[$c], $cols), escape: '');
             }
             exit;
@@ -116,7 +125,10 @@ try {
         // --- token-authenticated endpoints used by bin/sync and bin/migrate --remote ---
         case 'sync_export':
             require_sync_token();
-            out(['entries' => raw_entries(), 'activities' => activities(), 'activities_at' => (int) setting('activities_at')]);
+            out([
+                'entries' => raw_entries(), 'activity_log' => raw_activity_log(),
+                'activities' => activities(), 'activities_at' => (int) setting('activities_at'),
+            ]);
 
         case 'sync_import':
             $b = body();
@@ -124,7 +136,10 @@ try {
             // the activity list travels along; like the nights, the more recently edited one wins
             $at = (int) ($b['activities_at'] ?? 0);
             if (is_array($b['activities'] ?? null) && $at > (int) setting('activities_at')) save_activities(clean_activities($b['activities']), $at);
-            out(['written' => upsert_rows(is_array($b['entries'] ?? null) ? $b['entries'] : [])]);
+            out([
+                'written' => upsert_rows(is_array($b['entries'] ?? null) ? $b['entries'] : []),
+                'written_log' => upsert_activity_log(is_array($b['activity_log'] ?? null) ? $b['activity_log'] : []),
+            ]);
 
         case 'migrate':
             $b = body();

@@ -50,8 +50,10 @@ const ICONS = [
 ];
 
 /**
- * Activities (habits) are defined in the app (settings key "activities": list of id, label, icon) and logged with
- * the night that follows them: entries.activities is a JSON object of activity id => parts of the day before.
+ * Activities (habits) are defined in the app (settings key "activities": list of id, label, icon, sleep) and logged
+ * per calendar day in activity_log, independent of the nights: n is how often it happened that day. An activity
+ * with the sleep flag also shows as a chip on the sleep screen, under "Day before" and "Evening before"; those
+ * ticks are the row's parts and are included in n.
  */
 const ACTIVITY_PARTS = ['day' => 'Day', 'evening' => 'Evening'];
 const ACTIVITY_ID = '/^[a-z0-9_]{1,40}$/';
@@ -100,7 +102,7 @@ function clean_activities(array $in): array
         }
         for ($base = $id, $n = 2; isset($out[$id]); $n++) $id = $base . '_' . $n;
         $icon = (string) ($a['icon'] ?? '');
-        $out[$id] = ['id' => $id, 'label' => $label, 'icon' => in_array($icon, $icons, true) ? $icon : ''];
+        $out[$id] = ['id' => $id, 'label' => $label, 'icon' => in_array($icon, $icons, true) ? $icon : '', 'sleep' => !empty($a['sleep'])];
     }
     return array_values($out);
 }
@@ -112,7 +114,81 @@ function save_activities(array $list, ?int $at = null): void
     set_setting('activities_at', (string) ($at ?? time()));
 }
 
-const ENTRY_COLS = ['date', 'hours', 'breaks', 'quality', 'clothing', 'day', 'evening', 'specifics', 'concerns', 'activities', 'note', 'updated_at', 'deleted'];
+const ENTRY_COLS = ['date', 'hours', 'breaks', 'quality', 'clothing', 'day', 'evening', 'specifics', 'concerns', 'note', 'updated_at', 'deleted'];
+const LOG_COLS = ['date', 'activity', 'n', 'parts', 'updated_at'];
+const MAX_PER_DAY = 20;
+
+/** Logged activities for the app: one row per day and activity that happened at least once. */
+function activity_log(): array
+{
+    $rows = db()->query('SELECT date, activity, n, parts FROM activity_log WHERE n > 0 ORDER BY date')->fetchAll();
+    return array_map(fn($r) => ['n' => (int) $r['n'], 'parts' => json_decode($r['parts'], true) ?: []] + $r, $rows);
+}
+
+/** Raw rows incl. cleared ones (n = 0, which is how a removal syncs). */
+function raw_activity_log(?PDO $pdo = null): array
+{
+    return ($pdo ?? db())->query('SELECT * FROM activity_log ORDER BY date, activity')->fetchAll();
+}
+
+/** @return array{n: int, parts: string[]} */
+function activity_row(string $date, string $id): array
+{
+    $st = db()->prepare('SELECT n, parts FROM activity_log WHERE date = ? AND activity = ?');
+    $st->execute([$date, $id]);
+    $r = $st->fetch();
+    return $r ? ['n' => (int) $r['n'], 'parts' => json_decode($r['parts'], true) ?: []] : ['n' => 0, 'parts' => []];
+}
+
+function store_activity(string $date, string $id, int $n, array $parts): void
+{
+    upsert_activity_log([['date' => $date, 'activity' => $id, 'n' => $n, 'parts' => json_encode(array_values($parts)), 'updated_at' => time()]], true);
+}
+
+/** Sets how often an activity happened on a day. Day/evening ticks that no longer fit the count are dropped. */
+function log_activity(string $date, string $id, int $n): array
+{
+    $n = max(0, min(MAX_PER_DAY, $n));
+    $parts = array_slice(activity_row($date, $id)['parts'], 0, $n);
+    store_activity($date, $id, $n, $parts);
+    return ['date' => $date, 'activity' => $id, 'n' => $n, 'parts' => $parts];
+}
+
+/**
+ * Applies the sleep screen's day/evening ticks (activity id => parts) to a day. The count moves with the ticks,
+ * so anything logged on top of them stays.
+ */
+function set_activity_parts(string $date, array $in): void
+{
+    foreach ($in as $id => $parts) {
+        $id = (string) $id;
+        if (!preg_match(ACTIVITY_ID, $id) || !is_array($parts)) continue;
+        $new = array_values(array_intersect(array_keys(ACTIVITY_PARTS), $parts));
+        $old = activity_row($date, $id);
+        if ($new === $old['parts']) continue;
+        $n = max(count($new), $old['n'] - count($old['parts']) + count($new));
+        store_activity($date, $id, min(MAX_PER_DAY, $n), $new);
+    }
+}
+
+/** Inserts/updates raw log rows; unless $force, a row only wins when it is newer. @return int rows written */
+function upsert_activity_log(array $rows, bool $force = false, ?PDO $pdo = null): int
+{
+    $pdo ??= db();
+    $st = $pdo->prepare('INSERT INTO activity_log (' . implode(', ', LOG_COLS) . ') VALUES (:' . implode(', :', LOG_COLS) . ')
+        ON CONFLICT(date, activity) DO UPDATE SET n = excluded.n, parts = excluded.parts, updated_at = excluded.updated_at'
+        . ($force ? '' : ' WHERE excluded.updated_at > activity_log.updated_at'));
+    $n = 0;
+    foreach ($rows as $r) {
+        if (!is_array($r) || !valid_date((string) ($r['date'] ?? '')) || !preg_match(ACTIVITY_ID, (string) ($r['activity'] ?? ''))) continue;
+        $st->execute([
+            ':date' => $r['date'], ':activity' => $r['activity'], ':n' => max(0, min(MAX_PER_DAY, (int) ($r['n'] ?? 0))),
+            ':parts' => is_string($r['parts'] ?? null) ? $r['parts'] : '[]', ':updated_at' => (int) ($r['updated_at'] ?? 0),
+        ]);
+        $n += $st->rowCount();
+    }
+    return $n;
+}
 
 function db(): PDO
 {
@@ -135,19 +211,23 @@ function migration_status(PDO $pdo): array
 {
     $pdo->exec('CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)');
     $applied = $pdo->query('SELECT name FROM schema_migrations ORDER BY name')->fetchAll(PDO::FETCH_COLUMN);
-    $all = array_map('basename', glob(MIGRATIONS_DIR . '/*.sql') ?: []);
+    $all = array_map('basename', glob(MIGRATIONS_DIR . '/*.{sql,php}', GLOB_BRACE) ?: []);
     sort($all);
     return ['applied' => $applied, 'pending' => array_values(array_diff($all, $applied))];
 }
 
-/** Applies pending migrations in order, each in its own transaction. @return string[] names applied */
+/**
+ * Applies pending migrations in order, each in its own transaction. A .sql file is executed as is; a .php file
+ * returns a function that is given the connection. @return string[] names applied
+ */
 function migrate(PDO $pdo): array
 {
     $done = [];
     foreach (migration_status($pdo)['pending'] as $name) {
         $pdo->beginTransaction();
         try {
-            $pdo->exec(file_get_contents(MIGRATIONS_DIR . '/' . $name));
+            if (str_ends_with($name, '.php')) (require MIGRATIONS_DIR . '/' . $name)($pdo);
+            else $pdo->exec(file_get_contents(MIGRATIONS_DIR . '/' . $name));
             $pdo->prepare('INSERT INTO schema_migrations VALUES (?, ?)')->execute([$name, time()]);
             $pdo->commit();
         } catch (Throwable $e) {
@@ -242,14 +322,6 @@ function clean_entry(array $in): array
         $row[$group] = json_encode(array_values(array_intersect(array_keys($options), $picked)));
     }
     if (!concerns_apply($row['hours'], $row['breaks'])) $row['concerns'] = '[]';
-    // Not checked against the current list: what was logged for a since-removed activity is kept.
-    $acts = [];
-    foreach (is_array($in['activities'] ?? null) ? $in['activities'] : [] as $id => $parts) {
-        if (!preg_match(ACTIVITY_ID, (string) $id) || !is_array($parts) || count($acts) >= 50) continue;
-        $parts = array_values(array_intersect(array_keys(ACTIVITY_PARTS), $parts));
-        if ($parts) $acts[(string) $id] = $parts;
-    }
-    $row['activities'] = json_encode((object) $acts);
     return $row;
 }
 
@@ -274,7 +346,6 @@ function list_entries(): array
 function decode_entry(array $r): array
 {
     foreach (array_keys(TAGS) as $g) $r[$g] = json_decode($r[$g], true) ?: [];
-    $r['activities'] = (object) (json_decode($r['activities'] ?? '{}', true) ?: []);
     $r['hours'] = (float) $r['hours'];
     foreach (['breaks', 'quality', 'updated_at', 'deleted'] as $k) $r[$k] = (int) $r[$k];
     return $r;
@@ -303,8 +374,8 @@ function upsert_rows(array $rows, bool $force = false, ?PDO $pdo = null): int
     foreach ($rows as $r) {
         if (!is_array($r) || !valid_date((string) ($r['date'] ?? ''))) continue;
         $params = [];
-        // rows from an install that has not run 002 or 004 yet carry no concerns or activities
-        foreach ($cols as $c) $params[":$c"] = $r[$c] ?? ['concerns' => '[]', 'activities' => '{}'][$c] ?? null;
+        // rows from an install that has not run 002 yet carry no concerns
+        foreach ($cols as $c) $params[":$c"] = $r[$c] ?? ($c === 'concerns' ? '[]' : null);
         $st->execute($params);
         $n += $st->rowCount();
     }

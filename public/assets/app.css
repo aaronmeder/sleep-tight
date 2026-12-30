@@ -19,7 +19,7 @@
 
 /* ---------- base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
-html { color-scheme: dark; -webkit-text-size-adjust: 100%; }
+html { color-scheme: dark; -webkit-text-size-adjust: 100%; overscroll-behavior-x: none; }
 body {
   margin: 0; color: var(--text); min-height: 100vh;
   background: radial-gradient(120% 55% at 50% -10%, #2e2244 0%, transparent 65%) fixed, var(--bg);
@@ -178,15 +178,25 @@ input[type=range]::-moz-range-thumb {
 .acts-card .row + #acts { margin-top: 6px; }
 .act-l { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: .95rem; }
 .act-l .ic { color: var(--muted); }
-.parts { display: flex; flex: none; gap: 2px; }
-.part {
-  min-width: 76px; height: 36px; padding: 0 14px; font-size: .82rem; font-weight: 500; color: var(--muted);
-  background: var(--surface2); border-radius: 6px;
-  transition: background-color var(--t-fx) var(--fx), color var(--t-fx) var(--fx), border-radius var(--t-fast) var(--spring-fast);
+.count { display: flex; flex: none; align-items: center; gap: 2px; }
+.count button {
+  width: 40px; height: 36px; font-size: 1.15rem; line-height: 1; color: var(--muted); background: var(--surface2); border-radius: 6px;
+  transition: background-color var(--t-fx) var(--fx), color var(--t-fx) var(--fx), transform var(--t-fast) var(--spring-fast);
 }
-.part:first-child { border-radius: 18px 6px 6px 18px; }
-.part:last-child { border-radius: 6px 18px 18px 6px; }
-.part.on, .part.on:first-child, .part.on:last-child { background: var(--did); color: var(--on-did); font-weight: 600; border-radius: 18px; }
+.count button:first-child { border-radius: 18px 6px 6px 18px; }
+.count button:last-child { border-radius: 6px 18px 18px 6px; }
+.count button:active { transform: scale(.9); }
+.count button:disabled { opacity: .35; }
+.count output {
+  display: grid; place-items: center; min-width: 40px; height: 36px; border-radius: 6px; background: var(--surface2);
+  font: 600 .95rem var(--font-num); font-variant-numeric: tabular-nums; color: var(--muted);
+  transition: background-color var(--t-fx) var(--fx), color var(--t-fx) var(--fx);
+}
+.count.on output { background: var(--did); color: var(--on-did); }
+#dayLogBody { margin-bottom: 8px; }
+#dayLogBody .count button, #dayLogBody .count output { width: 52px; height: 48px; font-size: 1.2rem; }
+#dayLogBody .count button:first-child { border-radius: 24px 6px 6px 24px; }
+#dayLogBody .count button:last-child { border-radius: 6px 24px 24px 6px; }
 
 textarea, input[type=password], input[type=text] {
   display: block; width: 100%; margin-top: 10px; padding: 14px 16px;
@@ -321,7 +331,8 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 
 /* activity month: green when it happened, brighter with a count when more than once */
 #actBox { padding: 6px 12px 12px; }
-#actBox .day.on:not(.did) i { background: var(--surface2); color: var(--muted); font-weight: 400; }
+#actBox .day i { border: 1px solid transparent; background: var(--surface2); }
+#actBox .day.today:not(.did) i { border: 1px solid var(--accent2); }
 #actBox .day.did i { position: relative; background: var(--did); border-color: transparent; color: var(--on-did); font-weight: 600; }
 #actBox .day.multi i { background: var(--good); color: #10231c; }
 #actBox .day i b {
@@ -333,7 +344,9 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 .legend i { width: 12px; height: 12px; border-radius: 4px; }
 .legend .k1 { background: var(--did); }
 .legend .k2 { background: var(--good); }
-.legend .k0 { border: 1px dashed var(--outline); }
+#logToday { margin: 0 0 12px; min-height: 56px; border-radius: 28px; justify-content: center; }
+#logToday { background: var(--did); color: var(--on-did); }
+#logToday .ic { color: inherit; }
 
 .seg { display: flex; background: var(--surface2); border-radius: var(--chip-radius); padding: 3px; }
 .seg button { padding: 6px 12px; font-size: .8rem; color: var(--muted); border-radius: var(--chip-radius); min-height: 32px; }
@@ -390,6 +403,8 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 .icon-grid button { display: grid; place-items: center; aspect-ratio: 1; border-radius: 12px; color: var(--muted); font-size: 1.15rem; }
 .icon-grid button:hover { background: var(--surface2); }
 .icon-grid button.on { background: var(--tonal); color: var(--on-tonal); }
+.act-opt { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 4px 6px; font-size: .85rem; color: var(--muted); }
+.act-opt input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--accent); }
 #actsEdit { max-height: 92dvh; overflow-y: auto; }
 .secret { display: block; word-break: break-all; font-size: .8rem; background: var(--bg); padding: 12px; border-radius: 12px; user-select: all; -webkit-user-select: all; min-height: 3.2em; }
 

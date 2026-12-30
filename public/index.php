@@ -104,7 +104,7 @@ header('Cache-Control: no-store');
 
   <section class="card acts-card">
     <div class="row">
-      <h2>Activities <small>the day before</small></h2>
+      <h2>Activities <small id="actsDay"></small></h2>
       <button class="link" data-edit-acts>Edit</button>
     </div>
     <div id="acts"></div>
@@ -154,9 +154,10 @@ header('Cache-Control: no-store');
 
   <div class="group" id="statsAct" hidden>
   <section class="tiles" id="actTiles"></section>
+  <button class="item tonal" id="logToday"><svg class="ic"><use href="#i-plus"/></svg><span></span></button>
   <section class="card" id="actBox">
     <div id="actCal"></div>
-    <p class="legend"><span><i class="k1"></i>Once</span><span><i class="k2"></i>Day and evening</span><span><i class="k0"></i>Not logged</span></p>
+    <p class="legend"><span><i class="k1"></i>Once</span><span><i class="k2"></i>More than once</span><span>Tap a day to log or change it</span></p>
   </section>
   </div>
 </main>
@@ -182,10 +183,16 @@ header('Cache-Control: no-store');
 
 <dialog id="actsEdit" class="sheet" aria-labelledby="actsTitle">
   <h1 id="actsTitle">Activities</h1>
-  <p class="muted small">Habits you can tick off for the day and the evening before each night. Each one gets its own month view under Stats.</p>
+  <p class="muted small">Habits you log per day, each with its own month view under Stats. One that may affect your sleep can also sit on the sleep screen, next to the day and evening tags.</p>
   <div id="actsList"></div>
   <button class="item" id="actAdd"><svg class="ic"><use href="#i-plus"/></svg>Add activity</button>
   <button class="primary" id="actsSave">Done</button>
+</dialog>
+
+<dialog id="dayLog" class="sheet" aria-labelledby="dayLogTitle">
+  <h1 id="dayLogTitle"></h1>
+  <div id="dayLogBody"></div>
+  <button class="item" data-close>Done</button>
 </dialog>
 
 <dialog id="settings" class="sheet" aria-labelledby="settingsTitle">

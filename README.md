@@ -11,13 +11,14 @@ Local: https://sleep-tight.test (Herd). `bin/seed` fills an empty database with 
 
 Quick-select options live in the `TAGS` constant in `lib/app.php`.
 
-Activities (habits such as sex) are edited in the app (More → Activities) and ticked per night for the day and/or the
-evening before. Each one has a month view under Stats → ⋮. The list is stored in `settings`, what was logged in
-`entries.activities`; both travel with `bin/sync`.
+Activities (habits such as sex) are edited in the app (More → Activities) and logged per calendar day, independent of
+the nights: on the log tab, or under Stats → ⋮, where each has a month view. One flagged for the sleep screen also shows
+as a chip under "Day before" and "Evening before". The list is stored in `settings`, the log in `activity_log`; both
+travel with `bin/sync`.
 
 ## Migrations
 
-Numbered SQL files in `migrations/`. A fresh install applies them all; afterwards they are run explicitly:
+Numbered files in `migrations/`: plain SQL, or PHP returning a function that is given the connection. A fresh install applies them all; afterwards they are run explicitly:
 
 ```bash
 bin/migrate                    # apply pending, this install

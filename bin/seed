@@ -32,10 +32,17 @@ for ($i = 45; $i >= 1; $i--) {
         'day' => json_encode($day),
         'evening' => json_encode($evening),
         'specifics' => json_encode($q < 50 ? $pick(TAGS['specifics'], 45) : []),
-        'activities' => json_encode((object) array_filter(['sex' => $pick(ACTIVITY_PARTS, 14)])),
         'note' => '',
         'updated_at' => time(),
         'deleted' => 0,
     ];
 }
 echo 'Seeded ' . upsert_rows($rows, true) . " nights.\n";
+
+$log = [];
+for ($i = 60; $i >= 1; $i--) {
+    $parts = $pick(ACTIVITY_PARTS, 14);
+    $n = count($parts) + (mt_rand(1, 100) <= 6 ? 1 : 0);
+    if ($n) $log[] = ['date' => date('Y-m-d', strtotime("-$i days")), 'activity' => 'sex', 'n' => $n, 'parts' => json_encode($parts), 'updated_at' => time()];
+}
+echo 'Seeded ' . upsert_activity_log($log, true) . " activity days.\n";
